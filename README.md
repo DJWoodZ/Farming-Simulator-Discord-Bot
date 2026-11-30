@@ -105,6 +105,7 @@ If you do not want the bot to purge its old messages, simply leave these values 
 ### Environment Variables
 
 * `FARMING_SIMULATOR_BOT_DB_PATH` (Default: `./db.json`) - The path to the database JSON file (the file will be created if it doesn't exist)
+* `FARMING_SIMULATOR_BOT_CURRENCY_RATE` (Default: `7.46`) - Kurs (DKK pr. in-game valuta) brugt til at vise penge i kr
 * `FARMING_SIMULATOR_BOT_DISABLE_CERTIFICATE_VERIFICATION` (Default: `false`) - Whether to disable SSL certificate verification (for HTTPS XML URLs)
 * `FARMING_SIMULATOR_BOT_DISABLE_SAVEGAME_MESSAGES` (Default: `false`) - Whether to disable "Savegame Money" and "Savegame Play Time" messages.
 * `FARMING_SIMULATOR_BOT_DISABLE_UNREACHABLE_FOUND_MESSAGES` (Default: `false`) - Whether to disable "The server is unreachable." and "The server has been found." messages.

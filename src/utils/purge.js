@@ -56,7 +56,7 @@ const purge = {
         && channel.type === ChannelType.GuildText
         // we have permission to view
         && channel.guild.members.me.permissionsIn(channel)
-          .has(PermissionsBitField.Flags.ViewChannel));
+          .has([PermissionsBitField.Flags.ViewChannel, PermissionsBitField.Flags.ReadMessageHistory]));
 
     if (channels.size === 1) {
       const now = new Date().getTime();
@@ -103,9 +103,15 @@ const purge = {
         if (botMessagesToPurge.length > 0) {
           console.log(`Purging ${botMessagesToPurge.length} of ${botMessages.length} messages...`);
 
-          botMessagesToPurge.forEach((message) => {
-            message.delete();
-          });
+          // slet én ad gangen for at undgå rate limits
+          for (const message of botMessagesToPurge) {
+            try {
+              // eslint-disable-next-line no-await-in-loop
+              await message.delete();
+            } catch (e) {
+              console.error('Kunne ikke slette besked:', e.message);
+            }
+          }
         }
       });
     } else if (channels.size > 1) {

@@ -12,6 +12,11 @@ const retryDelay = Math.max(parseInt(
   10,
 ), 1) || 2000;
 
+const toNumberOrNull = (value) => {
+  const number = parseInt(value, 10);
+  return Number.isNaN(number) ? null : number;
+};
+
 const utils = {
   getDefaultDatabase: () => (_.cloneDeep({
     server: {
@@ -37,81 +42,100 @@ const utils = {
   getTimestamp: () => `<t:${Math.floor(new Date().getTime() / 1000)}>`,
 
   formatPlayers: (players) => {
-    const formatter = new Intl.ListFormat('en', { style: 'long', type: 'conjunction' });
+    const formatter = new Intl.ListFormat('da', { style: 'long', type: 'conjunction' });
     return formatter.format(Object.keys(players)
       .sort((playerA, playerB) => playerA.toLowerCase().localeCompare(playerB.toLowerCase())));
   },
 
   formatMinutes: (minutes) => {
-    const remainingDays = Math.floor(minutes / 1440);
-    const remainingHours = Math.floor((minutes % 1440) / 60);
-    const remainingMinutes = minutes % 60;
+    const total = Math.max(Math.floor(Number(minutes) || 0), 0);
+    const remainingDays = Math.floor(total / 1440);
+    const remainingHours = Math.floor((total % 1440) / 60);
+    const remainingMinutes = total % 60;
 
     let string = '';
     if (remainingDays > 0) {
-      string += `${remainingDays} day${(remainingDays !== 1 ? 's' : '')}, `;
+      string += `${remainingDays} ${remainingDays !== 1 ? 'dage' : 'dag'}, `;
     }
     if (remainingDays > 0 || remainingHours > 0) {
-      string += `${remainingHours} hour${(remainingHours !== 1 ? 's' : '')} and `;
+      string += `${remainingHours} ${remainingHours !== 1 ? 'timer' : 'time'} og `;
     }
-    return `${string}${remainingMinutes} minute${(remainingMinutes !== 1 ? 's' : '')}`;
+    return `${string}${remainingMinutes} ${remainingMinutes !== 1 ? 'minutter' : 'minut'}`;
   },
 
-  getDataFromAPI: () => Promise.all([
-    fetch(process.env.FARMING_SIMULATOR_BOT_URL_SERVER_STATS, {
+  getDataFromAPI: () => {
+    const get = (url) => fetch(url, {
       retries,
       retryDelay,
       body: null,
       method: 'GET',
-    }),
-    fetch(process.env.FARMING_SIMULATOR_BOT_URL_CAREER_SAVEGAME, {
-      retries,
-      retryDelay,
-      body: null,
-      method: 'GET',
-    }),
-  ])
-    .then(([
-      serverStatsResponse,
-      careerSavegameResponse,
-    ]) => Promise.all([serverStatsResponse.text(), careerSavegameResponse.text()]))
-    .then(([
-      serverStatsXml,
-      careerSavegameXml,
-    ]) => ({
-      serverStats: JSON.parse(convert.xml2json(serverStatsXml, { compact: true })),
-      careerSavegame: JSON.parse(convert.xml2json(careerSavegameXml, { compact: true })),
-    })),
+    }).then((response) => {
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status} fra ${String(url).replace(/code=[^&]*/, 'code=***')}`);
+      }
+      return response.text();
+    });
+
+    return Promise.all([
+      get(process.env.FARMING_SIMULATOR_BOT_URL_SERVER_STATS),
+      // savegame-feedet er valgfrit: fejler det, bruger vi stadig serverstatus
+      get(process.env.FARMING_SIMULATOR_BOT_URL_CAREER_SAVEGAME).catch((e) => {
+        console.error('Savegame-feed fejlede:', e.message);
+        return null;
+      }),
+    ]).then(([serverStatsXml, careerSavegameXml]) => {
+      const toJson = (xml) => JSON.parse(convert.xml2json(xml, { compact: true }));
+      let careerSavegame = {};
+      if (careerSavegameXml) {
+        try {
+          careerSavegame = toJson(careerSavegameXml);
+        } catch (e) {
+          console.error('Savegame-feed kunne ikke læses:', e.message);
+        }
+      }
+      return { serverStats: toJson(serverStatsXml), careerSavegame };
+    });
+  },
 
   parseData: ({ serverStats, careerSavegame: savegame }, previousPlayers, previousServer) => {
     if (!serverStats || !serverStats?.Server?._attributes || !savegame) {
       return null;
     }
 
+    const prev = previousServer || {};
     const server = {
-      game: serverStats.Server._attributes.game || previousServer.game,
-      version: serverStats.Server._attributes.version || previousServer.version,
-      name: serverStats.Server._attributes.name || previousServer.name,
-      mapName: serverStats.Server._attributes.mapName || previousServer.mapName,
+      game: serverStats.Server._attributes.game || prev.game || '',
+      version: serverStats.Server._attributes.version || prev.version || '',
+      name: serverStats.Server._attributes.name || prev.name || '',
+      mapName: serverStats.Server._attributes.mapName || prev.mapName || '',
       online: true,
       unreachable: false,
     };
 
+    const toArray = (value) => {
+      if (value === undefined || value === null) {
+        return [];
+      }
+      return Array.isArray(value) ? value : [value];
+    };
+
     let mods = {};
     if (serverStats.Server?.Mods?.Mod !== undefined) {
-      mods = (Array.isArray(serverStats.Server.Mods.Mod)
-        ? serverStats.Server.Mods.Mod : [serverStats.Server.Mods.Mod]).map((mod) => ({
-        hash: mod._attributes.hash,
-        text: mod._text,
-        name: mod._attributes.name,
-        version: mod._attributes.version,
-        author: mod._attributes.author,
-      }))
+      mods = toArray(serverStats.Server.Mods.Mod).map((mod) => {
+        const attrs = mod._attributes || {};
+        return {
+          hash: attrs.hash || `${attrs.name || ''}@${attrs.version || ''}`,
+          text: mod._text || attrs.name || '',
+          name: attrs.name || '',
+          version: attrs.version || '',
+          author: attrs.author || '',
+        };
+      })
         .reduce((obj, item) => Object.assign(obj, { [item.hash]: item }), {});
     }
 
     const now = new Date().getTime();
-    const playersArray = serverStats.Server.Slots.Player
+    const playersArray = toArray(serverStats.Server?.Slots?.Player)
       .filter((player) => Object.prototype.hasOwnProperty.call(player, '_text'))
       .map((player) => player._text)
       .sort();
@@ -120,8 +144,9 @@ const utils = {
       firstSeen: (previousPlayers || {})[player]?.firstSeen || now,
     }))
       .reduce((obj, player) => Object.assign(obj, { [player.name]: player }), {});
-    const numUsed = parseInt(serverStats.Server.Slots._attributes.numUsed, 10);
-    const capacity = parseInt(serverStats.Server.Slots._attributes.capacity, 10);
+    const slotAttrs = serverStats.Server?.Slots?._attributes || {};
+    const numUsed = parseInt(slotAttrs.numUsed, 10) || playersArray.length;
+    const capacity = parseInt(slotAttrs.capacity, 10) || 0;
 
     const slots = {
       numUsed,
@@ -130,8 +155,9 @@ const utils = {
     };
 
     const careerSavegame = {
-      money: parseInt(savegame.careerSavegame.statistics.money._text || 0, 10),
-      playTime: parseInt(savegame.careerSavegame.statistics.playTime._text || 0, 10),
+      // null hvis feedet ikke indeholder feltet (fx ændret format i FS25)
+      money: toNumberOrNull(savegame.careerSavegame?.statistics?.money?._text),
+      playTime: toNumberOrNull(savegame.careerSavegame?.statistics?.playTime?._text),
     };
 
     return {
@@ -185,16 +211,16 @@ const utils = {
       newMods.forEach(({
         hash, text, version: modVersion, author,
       }) => {
-        tempModsString += `    :star2: **${text} ${modVersion}** by ${author} (\`${hash}\`)\n`;
+        tempModsString += `    :star2: **${text} ${modVersion}** af ${author} (\`${hash}\`)\n`;
       });
     }
 
     if (updatedMods.length > 0) {
-      tempModsString += `${emoji} Serveren har **${updatedMods.length}** opdateret ${modType}${updatedMods.length !== 1 ? 's' : ''}:\n`;
+      tempModsString += `${emoji} Serveren har **${updatedMods.length}** ${updatedMods.length !== 1 ? 'opdaterede' : 'opdateret'} ${modType}${updatedMods.length !== 1 ? 's' : ''}:\n`;
       updatedMods.forEach(({
         hash, text, version: modVersion, author,
       }) => {
-        tempModsString += `    :star: **${text} ${modVersion}** by ${author} (\`${hash}\`)\n`;
+        tempModsString += `    :star: **${text} ${modVersion}** af ${author} (\`${hash}\`)\n`;
       });
     }
 
@@ -203,7 +229,7 @@ const utils = {
       removedMods.forEach(({
         hash, text, version: modVersion, author,
       }) => {
-        tempModsString += `    :x: **${text} ${modVersion}** by ${author} (\`${hash}\`)\n`;
+        tempModsString += `    :x: **${text} ${modVersion}** af ${author} (\`${hash}\`)\n`;
       });
     }
 
@@ -215,7 +241,7 @@ const utils = {
           string += `${emoji} Serveren har **${newMods.length}** nye ${modType}${newMods.length !== 1 ? 's' : ''}.\n`;
         }
         if (updatedMods.length > 0) {
-          string += `${emoji} Serveren har **${updatedMods.length}** opdateret ${modType}${updatedMods.length !== 1 ? 's' : ''}.\n`;
+          string += `${emoji} Serveren har **${updatedMods.length}** ${updatedMods.length !== 1 ? 'opdaterede' : 'opdateret'} ${modType}${updatedMods.length !== 1 ? 's' : ''}.\n`;
         }
         if (removedMods.length > 0) {
           string += `${emoji} Serveren har fået **${removedMods.length}** ${modType}${removedMods.length !== 1 ? 's' : ''} fjernet.\n`;

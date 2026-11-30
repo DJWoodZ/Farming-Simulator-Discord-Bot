@@ -3,7 +3,6 @@
 const _ = require('lodash');
 const merge = require('deepmerge');
 const fs = require('fs');
-const eur_kurs = '7.46'
 const {
   Client, GatewayIntentBits, PermissionsBitField, ChannelType,
 } = require('discord.js');
@@ -23,6 +22,9 @@ const {
 } = require('../src/utils/utils');
 const { getNextPurge, willPurge, purgeOldMessages } = require('../src/utils/purge');
 
+// DKK pr. in-game valuta (EUR). Kan overstyres med FARMING_SIMULATOR_BOT_CURRENCY_RATE
+const eur_kurs = parseFloat(process.env.FARMING_SIMULATOR_BOT_CURRENCY_RATE) || 7.46;
+
 const dbPath = process.env.FARMING_SIMULATOR_BOT_DB_PATH;
 const pollIntervalMillis = Math.max(
   parseInt(process.env.FARMING_SIMULATOR_BOT_POLL_INTERVAL_MINUTES, 10) || 1, // integer or 1
@@ -40,6 +42,10 @@ const client = new Client({
     GatewayIntentBits.Guilds,
     GatewayIntentBits.GuildMessages,
   ],
+});
+
+client.on('error', (error) => {
+  console.error('Discord-klientfejl:', error);
 });
 
 const getUpdateString = (
@@ -91,7 +97,7 @@ const getUpdateString = (
 
   if (process.env.FARMING_SIMULATOR_BOT_DISABLE_SAVEGAME_MESSAGES !== 'true') {
     const { money, playTime } = newData.careerSavegame;
-    if (previousCareerSavegame.money !== money) {
+    if (money !== null && previousCareerSavegame.money !== null && previousCareerSavegame.money !== money) {
       let directionEmoji = '';
       let moneyDifferenceSign = '';
       const moneyDifferenceAbsolute = Math.abs(money - previousCareerSavegame.money);
@@ -106,9 +112,9 @@ const getUpdateString = (
       }
       const dkMoney = Math.round(money * eur_kurs);
       const dkMoneyDiff = Math.round(moneyDifferenceAbsolute * eur_kurs);
-      string += `:moneybag: Savegame Penge: ${directionEmoji} **${dkMoney.toLocaleString('en-GB')} kr** (${moneyDifferenceSign}${dkMoneyDiff.toLocaleString('en-GB')} kr).\n`;
+      string += `:moneybag: Savegame Penge: ${directionEmoji} **${dkMoney.toLocaleString('da-DK')} kr** (${moneyDifferenceSign}${dkMoneyDiff.toLocaleString('da-DK')} kr).\n`;
     }
-    if (previousCareerSavegame.playTime !== playTime) {
+    if (playTime !== null && previousCareerSavegame.playTime !== null && previousCareerSavegame.playTime !== playTime) {
       string += `:watch: Savegame Spillet Tid: **${formatMinutes(playTime)}**.\n`;
     }
   }
@@ -145,7 +151,7 @@ const getUpdateString = (
 
     if (Object.keys(newPlayers).length > 0) {
       console.log(newPlayers);
-      string += `    :arrow_right: __**${formatPlayers(newPlayers)}**__ har lige starte sit arbejde på gården.\n`;
+      string += `    :arrow_right: __**${formatPlayers(newPlayers)}**__ har lige startet sit arbejde på gården.\n`;
     }
 
     Object.values(leftPlayers).forEach(({ name: playerName, firstSeen }) => {
@@ -270,7 +276,7 @@ const update = () => {
   attemptPurge();
 };
 
-client.on('ready', () => {
+client.on('clientReady', () => {
   if (willPurge()) {
     if (process.env.FARMING_SIMULATOR_BOT_PURGE_DISCORD_CHANNEL_ON_STARTUP === 'true') {
       attemptPurge();
@@ -304,7 +310,10 @@ const initialise = () => {
     fs.writeFileSync(dbPath, JSON.stringify(db, null, 2), 'utf8');
   }
 
-  client.login(process.env.FARMING_SIMULATOR_BOT_DISCORD_TOKEN);
+  client.login(process.env.FARMING_SIMULATOR_BOT_DISCORD_TOKEN).catch((e) => {
+    console.error('Kunne ikke logge ind på Discord:', e.message);
+    process.exit(1);
+  });
 };
 
 process.on('beforeExit', (code) => {
